@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>System for Luk!s</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{--bg:#0f141b;--panel:#161d27;--line:#273241;--tx:#e6ebf2;--mut:#8b98aa;--acc:#ff5a3c}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{display:flex;font-family:Arial,Helvetica,sans-serif;background:var(--bg);color:var(--tx)}
+#side{width:350px;max-width:100%;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;overflow:hidden}
+#wrap{flex:1;min-width:0;display:flex;flex-direction:column}
+#stage{flex:1;position:relative;min-height:0}
+#map{position:absolute;inset:0;width:100%;height:100%}
+header{padding:16px 18px 12px;border-bottom:1px solid var(--line)}
+h1{margin:0;font-size:22px}
+header p{margin:4px 0 0;color:var(--mut);font-size:12.5px}
+section{padding:12px 18px;border-bottom:1px solid var(--line);font-size:13px}
+#cards{flex:1;overflow:auto;padding:12px 18px}
+h2{font-size:13px;margin:14px 0 8px;color:var(--mut);font-weight:normal}
+h2:first-child{margin-top:0}
+.card{border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-bottom:10px;background:#1b2430}
+.card b{font-size:15px}
+.card small{display:block;color:var(--mut);margin-top:3px;line-height:1.45;font-size:12px}
+.item{display:flex;gap:10px;align-items:baseline;width:100%;text-align:left;font:inherit;font-size:12.5px;background:none;color:var(--tx);border:0;border-bottom:1px solid var(--line);padding:7px 0;cursor:pointer}
+.item:hover{color:var(--acc)}
+.item b{min-width:34px}
+.item span{color:var(--mut);margin-left:auto;white-space:nowrap}
+.leg{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px;color:var(--mut);font-size:12px}
+.leg i{display:inline-block;width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:11px solid;margin-right:4px;vertical-align:-1px}
+.xm{font:normal 32px/32px Arial,Helvetica,sans-serif;color:#d00000;text-align:center;text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 5px #fff}
+body.xoff .xm{visibility:hidden}
+.st svg{display:block;overflow:visible}
+.st.shake svg{animation:sh .12s linear infinite}
+@keyframes sh{0%{transform:translate(-1.2px,0)}50%{transform:translate(1.2px,1px)}100%{transform:translate(-1px,-1px)}}
+@media (prefers-reduced-motion:reduce){.st.shake svg{animation:none}}
+@media (max-width:760px){body{flex-direction:column-reverse}#side{width:100%;height:46%}#wrap{flex:none;height:54%}}
+</style>
+</head>
+<body>
+<aside id="side">
+  <header>
+    <h1>System for Luk!s</h1>
+    <p>Terremotos da América do Sul em tempo real · USGS · estações IRIS</p>
+  </header>
+  <section>
+    <div id="status" style="color:var(--mut)">Iniciando…</div>
+    <div class="leg">
+      <span><i style="border-bottom-color:#1f3a5f"></i>Estação</span>
+      <span><i style="border-bottom-color:#f2c94c"></i>Onda P / fraco</span>
+      <span><i style="border-bottom-color:#f2994a"></i>MMI 2–4</span>
+      <span><i style="border-bottom-color:#eb5757"></i>MMI 4–6</span>
+      <span><i style="border-bottom-color:#a3004f"></i>MMI 6+</span>
+    </div>
+  </section>
+  <div id="cards"></div>
+</aside>
+<div id="wrap">
+  <div id="stage">
+    <div id="map"></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const VP=6.5, VS=3.75, VP_EST=6.3, R=6371;
+const BB={s:-56,n:13,w:-82,e:-34};            // América do Sul: estações, filtro USGS e busca do epicentro
+const MAXAGE=30*60000;                         // só vira evento ao vivo se ocorreu há menos de 30 min
+const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
+const gauss=s=>s*Math.sqrt(-2*Math.log(1-Math.random()))*Math.cos(6.2832*Math.random());
+function hav(a,b,c,d){const r=Math.PI/180,x=(c-a)*r,y=(d-b)*r,h=Math.sin(x/2)**2+Math.cos(a*r)*Math.cos(c*r)*Math.sin(y/2)**2;return 2*R*Math.asin(Math.sqrt(h));}
+// MMI estimado por magnitude e distância hipocentral (relação empírica simplificada)
+const mmiAt=(M,r)=>clamp(3.7+1.5*M-3.5*Math.log10(Math.max(r,10)),1,10);
+
+const map=L.map('map').setView([-17,-60],4);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,attribution:'© OpenStreetMap contributors'}).addTo(map);
+
+/* ---------- Estações IRIS ---------- */
+const FALLBACK=[['IU','LCO',-29.011,-70.7005],['IU','LVC',-22.6127,-68.9111],['IU','SAML',-8.9489,-63.1827],['IU','PTGA',-0.7308,-59.9667],['IU','TRQA',-38.0568,-61.9787],['IU','RCBR',-5.8274,-35.9014],['IU','BDFB',-15.6648,-48.0143],['IU','OTAV',0.2376,-78.4508],['II','NNA',-11.9875,-76.8424],['II','EFI',-51.6753,-58.0637],['G','PEL',-33.1431,-70.6749],['G','SPB',-23.5927,-46.6492],['G','PLCA',-40.7336,-70.5509],['IU','SDV',8.8839,-70.634]];
+const stations=[];
+const stIcon=()=>L.divIcon({className:'st',html:'<svg width="16" height="16" viewBox="0 0 16 16"><polygon points="8,1 15,14 1,14" fill="#1f3a5f" stroke="#fff" stroke-width="1.3" stroke-linejoin="round"/></svg>',iconSize:[16,16],iconAnchor:[8,10]});
+function addStation(net,sta,lat,lon){
+  const m=L.marker([lat,lon],{icon:stIcon(),keyboard:false}).bindTooltip(net+'.'+sta).addTo(map);
+  const el=m.getElement();
+  stations.push({net,sta,lat,lon,m,el,poly:el.querySelector('polygon'),cur:0});
+}
+async function loadStations(){
+  try{
+    const ctl=new AbortController(); setTimeout(()=>ctl.abort(),20000);
+    const u='https://service.iris.edu/fdsnws/station/1/query?net=IU,II,G,GE,C,C1,CX,CU&channel=BHZ,HHZ&minlatitude='+BB.s+'&maxlatitude='+BB.n+'&minlongitude='+BB.w+'&maxlongitude='+BB.e+'&level=station&format=text&nodata=404&endafter='+new Date().toISOString().slice(0,10);
+    const txt=await (await fetch(u,{signal:ctl.signal})).text();
+    const seen=new Set();
+    txt.split('\n').forEach(l=>{
+      if(!l||l[0]==='#')return; const p=l.split('|'); if(p.length<4)return;
+      const k=p[0]+'.'+p[1],la=+p[2],lo=+p[3];
+      if(seen.has(k)||isNaN(la)||isNaN(lo)||stations.length>=500)return;
+      seen.add(k); addStation(p[0],p[1],la,lo);
+    });
+    if(!stations.length)throw 0;
+    return 'IRIS ok';
+  }catch(e){FALLBACK.forEach(s=>addStation(...s));return 'IRIS indisponível (estações de reserva)';}
+}
+const colorOf=l=>l===0?'#1f3a5f':l<=1.5?'#f2c94c':l<4?'#f2994a':l<6?'#eb5757':'#a3004f';
+
+/* ---------- Eventos ao vivo ---------- */
+const events=new Map();
+function addEvent(o){
+  if(events.has(o.id))return null;
+  const dur=(5+5*clamp((o.mag-4)/3.5,0,1))*60000; // fim do tremor: 5 a 10 min conforme a magnitude
+  const ev={...o,dur,det:new Set(),dets:[],est:null,cn:-1,cache:[],maxTS:0,maxH:0,done:false,xGone:false,wavesOn:true};
+  ev.P=L.circle([o.lat,o.lon],{radius:1,color:'#2d9cdb',weight:2,fill:false,interactive:false}).addTo(map);
+  ev.S=L.circle([o.lat,o.lon],{radius:1,color:'#eb5757',weight:2,fillColor:'#eb5757',fillOpacity:.06,interactive:false}).addTo(map);
+  events.set(o.id,ev); return ev;
+}
+function prep(ev){
+  ev.cache=stations.map(s=>{
+    const h=Math.hypot(hav(ev.lat,ev.lon,s.lat,s.lon),ev.depth), m=mmiAt(ev.mag,h);
+    return {h,tP:h/VP*1000,tS:h/VS*1000,m,durSt:(5+5*clamp((m-2)/6,0,1))*60000};
+  });
+  ev.maxH=Math.max(0,...ev.cache.map(c=>c.h));
+  ev.maxTS=Math.max(0,...ev.cache.map(c=>c.tS));
+  ev.cn=stations.length;
+}
+const surf=(v,el,z)=>Math.sqrt(Math.max(0,(v*el/1000)**2-z*z))*1000;
+
+function locate(dets){
+  const D=dets.slice().sort((a,b)=>a.t-b.t).slice(0,30), t0=D[0].t;
+  const P=D.map(d=>({la:stations[d.i].lat,lo:stations[d.i].lon,t:(d.t-t0)/1000}));
+  const deps=[10,40,80,150,300]; let best={c:1e99};
+  const cost=(la,lo,z)=>{const ts=P.map(p=>p.t-Math.hypot(hav(la,lo,p.la,p.lo),z)/VP_EST);
+    const m=ts.reduce((a,b)=>a+b)/ts.length;return ts.reduce((a,v)=>a+(v-m)**2,0);};
+  const scan=(a0,a1,o0,o1,st)=>{for(let la=a0;la<=a1;la+=st)for(let lo=o0;lo<=o1;lo+=st)for(const z of deps){const c=cost(la,lo,z);if(c<best.c)best={c,la,lo,z};}};
+  scan(BB.s,BB.n,BB.w,BB.e,1);
+  let b=best; scan(b.la-1,b.la+1,b.lo-1,b.lo+1,.1);
+  b=best; scan(b.la-.1,b.la+.1,b.lo-.1,b.lo+.1,.01);
+  return {lat:best.la,lon:best.lo,depth:best.z};
+}
+function setEst(ev,e){
+  ev.est=e;
+  if(!ev.X) ev.X=L.marker([e.lat,e.lon],{icon:L.divIcon({className:'',html:'<div class="xm">X</div>',iconSize:[32,32],iconAnchor:[16,16]}),interactive:false,zIndexOffset:1000}).addTo(map);
+  else ev.X.setLatLng([e.lat,e.lon]);
+}
+function finish(ev){ev.done=true;[ev.P,ev.S,ev.X].forEach(l=>l&&map.hasLayer(l)&&map.removeLayer(l));}
+
+function tick(){
+  const t=Date.now(), lv=new Array(stations.length).fill(0);
+  for(const ev of events.values()){
+    if(ev.done)continue;
+    const el=t-ev.t; if(el<0)continue;
+    if(ev.cn!==stations.length)prep(ev);
+    if(el>ev.dur+ev.maxTS){finish(ev);continue;}
+    if(ev.wavesOn){
+      if(VS*el/1000>ev.maxH+200){ev.wavesOn=false;map.removeLayer(ev.P);map.removeLayer(ev.S);}
+      else{ev.P.setRadius(Math.max(1,surf(VP,el,ev.depth)));ev.S.setRadius(Math.max(1,surf(VS,el,ev.depth)));}
+    }
+    if(!ev.xGone&&el>ev.dur){ev.xGone=true;ev.X&&map.removeLayer(ev.X);}
+    let nd=false;
+    ev.cache.forEach((c,i)=>{
+      if(c.m<1.5||el<c.tP)return;
+      if(!ev.det.has(i)){ev.det.add(i);ev.dets.push({i,t:c.tP+gauss(500)});nd=true;}
+      if(el<c.tS+c.durSt){const l=el<c.tS?1.5:c.m;if(l>lv[i])lv[i]=l;}
+    });
+    if(nd&&ev.dets.length>=3&&!ev.xGone)setEst(ev,locate(ev.dets));
+  }
+  stations.forEach((s,i)=>{
+    const l=lv[i],k=l===0?0:l<=1.5?1:l<4?2:l<6?3:4;
+    if(k!==s.cur){s.cur=k;s.poly.setAttribute('fill',colorOf(l));s.el.classList.toggle('shake',k>0);s.el.style.zIndex=k?1000+k:'';}
+  });
+}
+
+/* ---------- USGS (tempo real) ---------- */
+const inSA=(la,lo)=>la>=BB.s&&la<=BB.n&&lo>=BB.w&&lo<=BB.e;
+let catalog=[], lastOk=null, firstLoad=true, usgsErr=false;
+const FEED='https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/';
+const cat=new Map();
+async function loadUSGS(feed){
+  try{
+    const j=await (await fetch(FEED+feed+'.geojson',{cache:'no-store'})).json();
+    j.features.forEach(f=>{
+      const [lo,la,z]=f.geometry.coordinates,p=f.properties;
+      if(p.mag==null||!inSA(la,lo))return;
+      cat.set(f.id,{id:f.id,lat:la,lon:lo,depth:Math.max(z,1),mag:p.mag,t:p.time,place:p.place});
+    });
+    catalog=[...cat.values()].filter(q=>Date.now()-q.t<86400000).sort((a,b)=>b.t-a.t);
+    catalog.forEach(q=>{
+      if(Date.now()-q.t>MAXAGE||events.has(q.id))return;
+      const ev=addEvent(q); if(ev&&!firstLoad)map.flyTo([q.lat,q.lon],6);
+    });
+    firstLoad=false; usgsErr=false; lastOk=new Date();
+  }catch(e){usgsErr=true;}
+  setStatus();
+}
+let irisMsg='';
+function setStatus(){
+  document.getElementById('status').innerHTML='Estações: '+stations.length+' ('+irisMsg+')<br>USGS: '+(usgsErr?'<span style="color:#eb5757">sem conexão, tentando de novo…</span>':lastOk?'ok · atualizado '+lastOk.toLocaleTimeString('pt-BR'):'consultando…');
+}
+
+/* ---------- Painel ---------- */
+const fmt=ms=>{const s=Math.max(0,Math.round(ms/1000));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');};
+const ago=ms=>{const m=Math.floor(ms/60000);return m<1?'agora':m<60?m+' min':Math.floor(m/60)+' h '+(m%60)+' min';};
+function render(){
+  const t=Date.now(), box=document.getElementById('cards');
+  const act=[...events.values()].filter(e=>!e.done).sort((a,b)=>b.t-a.t);
+  let h='<h2>Tremor ativo</h2>';
+  if(!act.length) h+='<div style="color:#8b98aa;font-size:13px;line-height:1.5;margin-bottom:6px">Nenhum tremor ativo na América do Sul agora. O sistema consulta o USGS a cada 2 segundos e dispara sozinho quando um sismo novo aparece.</div>';
+  act.forEach(e=>{
+    const el=t-e.t, fase=e.xGone?'Fim do tremor no epicentro':(e.wavesOn?'Ondas P e S em propagação':'Ondas já passaram pelas estações');
+    let est='Aguardando 3 estações para estimar…';
+    if(e.est){const err=hav(e.lat,e.lon,e.est.lat,e.est.lon);est='Epicentro estimado: '+e.est.lat.toFixed(2)+', '+e.est.lon.toFixed(2)+' · prof. ~'+e.est.depth+' km<br>Erro vs. USGS: '+err.toFixed(0)+' km · '+e.det.size+' estações detectaram';}
+    h+='<div class="card"><b>M '+e.mag.toFixed(1)+'</b> · '+e.place+'<small>'+fase+(e.xGone?'':' · termina em '+fmt(e.dur-el))+'<br>'+est+'<br>Duração do tremor: '+(e.dur/60000).toFixed(1)+' min · ocorreu há '+ago(el)+'</small></div>';
+  });
+  h+='<h2>Sismos na América do Sul nas últimas 24 h (USGS)</h2>';
+  if(!catalog.length) h+='<div style="color:#8b98aa;font-size:13px">Nenhum sismo listado.</div>';
+  catalog.slice(0,25).forEach(q=>{h+='<button class="item" data-id="'+q.id+'"><b>'+q.mag.toFixed(1)+'</b>'+q.place+'<span>'+ago(t-q.t)+'</span></button>';});
+  box.innerHTML=h;
+}
+document.getElementById('cards').addEventListener('click',e=>{
+  const b=e.target.closest('.item'); if(!b)return;
+  const q=catalog.find(x=>x.id===b.dataset.id); if(q)map.flyTo([q.lat,q.lon],6);
+});
+
+setInterval(()=>document.body.classList.toggle('xoff'),1000); // X pisca a cada 1 segundo
+setInterval(tick,250);
+setInterval(render,1000);
+(async()=>{
+  setStatus();
+  irisMsg=await loadStations(); setStatus();
+  await loadUSGS('all_day');
+  setInterval(()=>loadUSGS('all_hour'),2000);   // consulta o USGS a cada 2 segundos
+  setInterval(()=>loadUSGS('all_day'),60000);  // lista de 24 h renovada a cada 1 min
+})();
+</script>
+</body>
+</html>
