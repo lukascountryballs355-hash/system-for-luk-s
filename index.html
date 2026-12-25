@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Santa Tracker</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+html,body{margin:0;height:100%;font-family:system-ui,sans-serif;background:#0d1b2a;color:#fff}
+body{display:flex;flex-direction:column}
+header{padding:10px 14px;display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;background:#8b1e2d}
+h1{font-size:1.1rem;margin:0}
+#n{font-size:1.6rem;font-weight:800;color:#ffd166;font-variant-numeric:tabular-nums}
+button{border:0;border-radius:8px;padding:8px 14px;font-weight:700;cursor:pointer}
+#map{flex:1;min-height:320px;background:#aad3df}
+.santa{background:none;border:0}
+.santa svg{width:130px;height:60px;filter:drop-shadow(0 4px 4px #0007);animation:voa .8s ease-in-out infinite alternate}
+.santa.leste svg{scale:-1 1}
+@keyframes voa{to{translate:0 -7px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>🎄 Santa Tracker</h1>
+  <div>🎁 <span id="n">0</span> presentes</div>
+  <div id="st">Saindo do Polo Norte…</div>
+  <button id="p">Pausar</button>
+  <button id="v">Velocidade: normal</button>
+</header>
+<div id="map"></div>
+<script>
+const rota=[["Polo Norte",82,178],["Auckland",-36.85,174.76],["Sydney",-33.87,151.21],["Tóquio",35.68,139.69],["Pequim",39.9,116.4],["Bangkok",13.75,100.5],["Nova Délhi",28.61,77.21],["Dubai",25.2,55.27],["Moscou",55.75,37.62],["Cairo",30.04,31.24],["Cidade do Cabo",-33.92,18.42],["Roma",41.9,12.5],["Paris",48.85,2.35],["Londres",51.5,-0.12],["Recife",-8.05,-34.9],["Salvador",-12.97,-38.5],["Rio de Janeiro",-22.9,-43.2],["São Paulo",-23.55,-46.63],["Buenos Aires",-34.6,-58.38],["Nova York",40.71,-74],["Cidade do México",19.43,-99.13],["Los Angeles",34.05,-118.24],["Honolulu",21.3,-157.86]];
+const map=L.map('map',{worldCopyJump:true}).setView([20,160],3);
+// Aberto como arquivo local, o servidor do OSM recusa os blocos (sem Referer); usa então a CARTO, com dados do OSM
+const local=location.protocol==='file:';
+L.tileLayer(local?'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png':'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+ {maxZoom:19,attribution:'© colaboradores do <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'+(local?' © CARTO':'')}).addTo(map);
+
+const rena=x=>`<g transform="translate(${x},0)"><ellipse cx="14" cy="32" rx="11" ry="6" fill="#8d5a2b"/><circle cx="4" cy="23" r="5" fill="#8d5a2b"/><circle cx="0" cy="24" r="2" fill="#e63946"/><path d="M5 18l-2-9m2 5l5-5M8 37l-5 9m9-9l-1 10m9-10l5 8" stroke="#5c3a1a" stroke-width="2" fill="none"/></g>`;
+const svg=`<svg viewBox="0 0 130 60">${rena(4)}${rena(36)}<path d="M28 30Q70 40 90 34" stroke="#ffd166" stroke-width="1.5" fill="none"/><circle cx="112" cy="20" r="11" fill="#7a4a21"/><rect x="92" y="20" width="16" height="18" rx="7" fill="#d62828"/><circle cx="99" cy="15" r="7" fill="#f2c29b"/><path d="M92 17q7 16 14 0z" fill="#fff"/><path d="M92 11q9-14 17 1z" fill="#d62828"/><circle cx="110" cy="12" r="3" fill="#fff"/><path d="M82 28q4 8 14 6h26q3 14-12 15H94q-12-2-12-21z" fill="#b5172b" stroke="#ffd166" stroke-width="2"/><path d="M78 54h44q8-1 6-9M94 49v5m18-5v5" stroke="#ffd166" stroke-width="2.5" fill="none"/></svg>`;
+const santa=L.marker([rota[0][1],rota[0][2]],{icon:L.divIcon({className:'santa',html:svg,iconSize:[130,60],iconAnchor:[65,30]}),zIndexOffset:1000}).addTo(map);
+let trilha=L.polyline([],{color:'#d62828',weight:3,dashArray:'6 8'}).addTo(map);
+
+const $=id=>document.getElementById(id);
+let i=0,t=0,total=0,vel=1/15,pausado=false,antes=null,espera=0;
+function quadro(agora){
+  const dt=antes===null?0:Math.min((agora-antes)/1000,.1)*vel; antes=agora;
+  if(!pausado&&i<rota.length-1){
+    if(espera>0) espera-=dt;
+    else{
+      const a=rota[i],b=rota[i+1];
+      t=Math.min(1,t+dt/4);
+      const pos=[a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t];
+      santa.setLatLng(pos); trilha.addLatLng(pos);
+      santa.getElement().classList.toggle('leste',b[2]>a[2]);
+      map.panTo(pos,{animate:false});
+      total+=Math.round(dt*900000);
+      $('st').textContent='Voando para '+b[0]+'…';
+      if(t===1){
+        i++;t=0;espera=1.2;total+=2500000;
+        $('st').textContent='Entregando em '+b[0]+' 🎁';
+        L.circleMarker(pos,{radius:6,color:'#d62828',fillOpacity:1}).bindTooltip(b[0]).addTo(map);
+      }
+    }
+    $('n').textContent=total.toLocaleString('pt-BR');
+  } else if(i===rota.length-1&&espera>-1){ espera=-1; $('st').textContent='Entregas concluídas. Feliz Natal! 🎅'; $('p').textContent='Recomeçar'; }
+  requestAnimationFrame(quadro);
+}
+requestAnimationFrame(quadro);
+$('p').onclick=()=>{ if(i===rota.length-1) return location.reload(); pausado=!pausado; $('p').textContent=pausado?'Continuar':'Pausar'; };
+$('v').onclick=()=>{ vel=vel===1/15?1/75:vel===1/75?1:1/15; $('v').textContent='Velocidade: '+(vel===1?'rápida':vel===1/75?'lenta':'normal'); };
+</script>
+</body>
+</html>
